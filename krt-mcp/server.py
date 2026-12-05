@@ -396,12 +396,27 @@ def _pickup_repos():
         page += 1
 
 
+# full_name -> template repo it was created from ("" for none). /installation/repositories leaves template_repository
+# out, only GET /repos/<repo> carries it; a repo's origin never changes, so each repo is looked up once per process.
+_template_of: dict[str, str] = {}
+
+
+def _from_template(r) -> bool:
+    full = r["full_name"]
+    if full not in _template_of:
+        t = r.get("template_repository")
+        if t is None:
+            t = gh_api("GET", f"/repos/{full}", installation_token()).get("template_repository")
+        _template_of[full] = (t or {}).get("full_name", "")
+    return _template_of[full] == PICKUP_TEMPLATE
+
+
 async def pickup_once():
     """Clone the installation's missing project repos (created from the template, or named in KRT_PICKUP_EXTRA)."""
     res = {"cloned": [], "present": [], "failed": []}
     for r in await asyncio.to_thread(_pickup_repos):
         name = r["name"]
-        if not (((r.get("template_repository") or {}).get("full_name") == PICKUP_TEMPLATE) or name in PICKUP_EXTRA):
+        if not (name in PICKUP_EXTRA or await asyncio.to_thread(_from_template, r)):
             continue
         dest = WORKSPACE / name
         if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*", name) or dest.exists():
